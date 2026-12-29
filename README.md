@@ -17,9 +17,9 @@ Built with modular TypeScript, semantic HTML, custom CSS property theming, and z
   5. **05 — Career Trajectory & Engineering Milestones**: Scroll-scrubbed SVG cumulative repository trajectory paired with up to 7 automatically extracted engineering milestones (GitHub join date, earliest archive, flagship most-starred project, most-forked reuse, peak publishing year, largest codebase, and latest ship).
   6. **06 — Multi-Year Output (Sticky Scrollytelling)**: Stacked multi-year column chart across top programming languages and community forks, featuring three scroll-linked narrative steps, interactive series visibility chips, hatched current-year fill, and `Absolute` vs. `Share of total` toggle.
   7. **07 — Coding Cadence Heatmap**: Full-width sortable matrix heatmap with two live dimensions—**Day of Week × Time of Day (4-hour blocks)** and **Event Type × Day of Week** (pushes, PRs, code reviews, issues, releases, stars/forks)—complete with column sorting, an intensity threshold slider, crosshair highlighting, and arrow-key cell navigation.
-  8. **08 — Open-Source Craft & Hygiene**: Interactive 10×10 waffle lattice measuring documentation, license, and topic completeness (`Full`, `Partial`, `Minimal`) paired with diverging engineering signal bars (PR merge rate, originality, OSI licensing, documentation, and maintenance) and a 3-column summary strip.
+  8. **08 — Open-Source Craft & Hygiene**: Interactive 10×10 waffle lattice measuring documentation, license, and topic completeness (`Full`, `Partial`, `Minimal`) paired with diverging engineering signal bars (PR merge rate, originality, licensing, descriptions, and maintenance) and a 3-column summary strip.
   9. **09 — Size, Health & Impact OLS Regression**: Multi-shape SVG scatter plot across up to 40 top repositories with real-time client-side ordinary least-squares (OLS) slope and $R^2$ calculation. Switch between **Health vs. Impact** and **Size (KB) vs. Impact**, toggle language categories (each encoded with a distinct geometric shape), adjust the minimum X filter, or toggle the trend line.
-  10. **10 — Velocity Mix & Searchable Repository Directory**: Compact 3-bar contribution velocity split (`Code pushes`, `PRs & reviews`, `Issues & tags`) paired with a full-width searchable, language-filterable, sortable repository index featuring inline bar meters, activity sparklines, direct GitHub links, and one-click RFC-4180 **CSV export**.
+  10. **10 — Velocity Mix & Searchable Repository Directory**: Compact 3-bar contribution velocity split (`Code pushes`, `PRs & reviews`, `Issues & tags`) paired with a full-width searchable, language-filterable, sortable repository index featuring inline bar meters, activity sparklines for repositories with recent public events, direct GitHub links, and one-click RFC-4180 **CSV export**.
 
 ---
 
@@ -47,7 +47,7 @@ This application calls GitHub's CORS-enabled REST API directly from the browser 
 - `GET /users/{username}/repos?per_page=100&sort=pushed&type=owner` — Up to 100 public repositories unauthenticated, or up to **500 repositories** (5 pages) when an optional Personal Access Token (PAT) is configured
 - `GET /users/{username}/events/public?per_page=100` — Recent public activity stream (pushes, pull requests, code reviews, issues, releases)
 - `GET /users/{username}/orgs?per_page=30` — Public organization memberships
-- `GET /search/issues` *(graceful enhancement)* — Lifetime authored PRs, merged PRs, and opened issues across GitHub (automatically degrades to event/repo counts if GitHub's Search API rate limit throttles)
+- `GET /search/issues` *(graceful enhancement)* — Lifetime authored PRs, merged PRs, and opened issues across GitHub (shown as unavailable if GitHub's Search API is throttled; never estimated)
 
 ### Optional Personal Access Token (PAT)
 - Open the **Control panel** in the top navigation band to paste an optional GitHub Personal Access Token (fine-grained or classic; no special scopes are required for public profiles).
@@ -86,6 +86,9 @@ npm run dev
 
 # Type-check with TypeScript
 npm run lint
+
+# Run unit tests
+npm test
 
 # Build production bundle to dist/
 npm run build

@@ -272,7 +272,9 @@ function boot() {
 
     const s03Summary = document.getElementById('s03BodyA');
     if (s03Summary) {
-      s03Summary.textContent = `This dumbbell range chart compares repository creation cohorts between ${metrics.momentum.earlierLabel} (hollow baseline dot) and ${metrics.momentum.recentLabel} (filled dot) across top languages and open-source publishing practices.`;
+      s03Summary.textContent = metrics.momentum.items.length === 0
+        ? 'This chart compares earlier and more recent repositories. It needs repositories created in at least two different years.'
+        : `This dumbbell range chart compares repository creation cohorts between ${metrics.momentum.earlierLabel} (hollow baseline dot) and ${metrics.momentum.recentLabel} (filled dot) across top languages and open-source publishing practices.`;
     }
 
     const s05Summary = document.getElementById('s05BodyA');
@@ -283,14 +285,19 @@ function boot() {
     const s07Summary = document.getElementById('s07BodyA');
     if (s07Summary) {
       s07Summary.textContent = metrics.heatmaps.usedPushFallback
-        ? `Recent 90-day public events were quiet, so this matrix analyzes ${p.fetchedRepos} repository push timestamps across 7 weekdays and 6 four-hour blocks. Switch views to inspect event types or drag the threshold slider.`
+        ? `${metrics.heatmaps.eventsAvailable ? 'There are too few recent public events to chart' : 'Recent public events are unavailable'}, so this matrix analyzes ${p.fetchedRepos} repository push timestamps across 7 weekdays and 6 four-hour blocks. Switch views to inspect event types or drag the threshold slider.`
         : `Analyzing ${metrics.heatmaps.eventSampleSize} recent public GitHub events across weekdays and time-of-day blocks reveals @${p.login}'s live coding cadence. Switch views to inspect pushes, PRs, code reviews, issues, and releases.`;
     }
 
     // 4-Column KPI Strip
-    const prSub = k.searchAvailable
-      ? `${fmtCompact(k.prsMerged)} merged PRs · ${fmtCompact(k.issuesTotal)} issues`
-      : `${fmtCompact(k.recentCommitsCount)} recent commits · ${fmtCompact(k.issuesTotal)} issues`;
+    const prSub =
+      [
+        k.prsMerged !== null ? `${fmtCompact(k.prsMerged)} merged PRs` : null,
+        k.issuesTotal !== null ? `${fmtCompact(k.issuesTotal)} issues` : null,
+        k.prsMerged === null && k.recentPushes !== null ? `${fmtCompact(k.recentPushes)} recent pushes` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Totals unavailable';
 
     const kpiDefs = [
       {
@@ -313,8 +320,8 @@ function boot() {
       },
       {
         val: k.prsTotal,
-        compact: k.prsTotal >= 10_000,
-        cap: k.searchAvailable ? 'public pull requests authored across GitHub' : 'pull requests in recent public activity',
+        compact: k.prsTotal !== null && k.prsTotal >= 10_000,
+        cap: k.prsTotal !== null ? 'public pull requests authored across GitHub' : 'pull request total unavailable from GitHub search',
         delta: prSub,
       },
     ];
@@ -323,11 +330,11 @@ function boot() {
     kpiDefs.forEach((item) => {
       const numEl = el('span', {
         class: 'kpi-num num',
-        'data-countup': String(item.val),
+        'data-countup': item.val === null ? null : String(item.val),
         'data-decimals': '0',
         'data-compact': String(item.compact),
-        'aria-label': fmt(item.val),
-        text: item.compact ? fmtCompact(item.val) : fmt(item.val),
+        'aria-label': item.val === null ? 'Unavailable' : fmt(item.val),
+        text: item.val === null ? '—' : item.compact ? fmtCompact(item.val) : fmt(item.val),
       });
       kpiStrip.appendChild(
         el('div', { class: 'kpi-cell' }, [

@@ -349,7 +349,8 @@ async function fetchSearchCount(query: string, token: string, signal?: AbortSign
       signal,
     });
     if (!res.ok) return null;
-    const json = (await res.json()) as { total_count?: number };
+    const json = (await res.json()) as { total_count?: number; incomplete_results?: boolean };
+    if (json.incomplete_results) return null;
     return typeof json.total_count === 'number' ? json.total_count : null;
   } catch {
     return null;
@@ -416,7 +417,7 @@ export async function fetchGitHubProfileBundle(
         `${API_BASE}/users/${encoded}/events/public?per_page=100`,
         token,
         options.signal
-      ).catch(() => ({ data: [] as GitHubEvent[], rateLimit: latestRate })),
+      ).catch(() => ({ data: null, rateLimit: latestRate })),
       fetchJson<GitHubOrg[]>(
         `${API_BASE}/users/${encoded}/orgs?per_page=30`,
         token,
@@ -469,6 +470,7 @@ export async function fetchGitHubProfileBundle(
       user,
       repos: mergedRepos,
       events: Array.isArray(eventsRes.data) ? eventsRes.data : [],
+      eventsAvailable: Array.isArray(eventsRes.data),
       orgs: Array.isArray(orgsRes.data) ? orgsRes.data : [],
       searchTotals,
     };

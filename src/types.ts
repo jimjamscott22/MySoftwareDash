@@ -96,6 +96,8 @@ export interface GitHubRawBundle {
   user: GitHubUser;
   repos: GitHubRepo[];
   events: GitHubEvent[];
+  /** False when the events request failed, so an empty list does not mean a quiet account. */
+  eventsAvailable?: boolean;
   orgs: GitHubOrg[];
   searchTotals: GitHubSearchTotals;
 }
@@ -223,7 +225,8 @@ export interface DivergingMetricRow {
   negativeLabel: string;
   /** 5 buckets summing to 100: [strongNeg, neg, neutral, pos, strongPos] */
   vals: [number, number, number, number, number];
-  netPositive: number;
+  /** Null when the underlying data is unavailable. */
+  netPositive: number | null;
   detail: string;
 }
 
@@ -264,7 +267,7 @@ export interface DirectoryRepoRow {
   pushedAt: string;
   pushedTs: number;
   topics: string[];
-  trend: number[]; // 6-point activity/recency vector
+  trend: number[] | null; // 15-day buckets of recent public events; null when there are none
 }
 
 export interface DashboardMetrics {
@@ -300,11 +303,13 @@ export interface DashboardMetrics {
     totalForks: number;
     followers: number;
     following: number;
-    prsTotal: number;
-    prsMerged: number;
-    issuesTotal: number;
-    searchAvailable: boolean;
-    recentCommitsCount: number;
+    /** Lifetime totals from the Search API; null when unavailable. */
+    prsTotal: number | null;
+    prsMerged: number | null;
+    prMergeRate: number | null;
+    issuesTotal: number | null;
+    /** Push events in the recent public stream; null when the stream is unavailable. */
+    recentPushes: number | null;
   };
   heroMatrix: {
     total: number;
@@ -342,6 +347,7 @@ export interface DashboardMetrics {
     dayHour: HeatmapMatrix;
     eventDay: HeatmapMatrix;
     eventSampleSize: number;
+    eventsAvailable: boolean;
     usedPushFallback: boolean;
   };
   waffle: {
@@ -360,7 +366,7 @@ export interface DashboardMetrics {
     colors: [string, string, string];
     values: [number, number, number];
     counts: [number, number, number];
-    totalEvents: number;
+    available: boolean;
   };
   directory: {
     repos: DirectoryRepoRow[];

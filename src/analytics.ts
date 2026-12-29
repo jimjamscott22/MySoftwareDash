@@ -128,14 +128,6 @@ function repoMaintenanceState(repo: GitHubRepo, nowMs: number): 0 | 1 | 2 {
   return 2; // Dormant (> 24 months)
 }
 
-function countCommitsInEvent(ev: GitHubEvent): number {
-  if (ev.type !== 'PushEvent') return 0;
-  if (typeof ev.payload?.size === 'number' && ev.payload.size > 0) return ev.payload.size;
-  if (typeof ev.payload?.distinct_size === 'number' && ev.payload.distinct_size > 0) return ev.payload.distinct_size;
-  if (Array.isArray(ev.payload?.commits) && ev.payload.commits.length > 0) return ev.payload.commits.length;
-  return 1;
-}
-
 function normalizePercentages3(c0: number, c1: number, c2: number): [number, number, number] {
   const sum = c0 + c1 + c2;
   if (sum <= 0) return [0, 0, 0];
@@ -145,32 +137,19 @@ function normalizePercentages3(c0: number, c1: number, c2: number): [number, num
   return [p0, p1, p2];
 }
 
-function buildSparklineVector(repo: GitHubRepo, eventCountByRepo: Map<string, number[]>, nowMs: number): number[] {
-  const fromEvents = eventCountByRepo.get(repo.full_name.toLowerCase());
-  if (fromEvents && fromEvents.some((v) => v > 0)) {
-    return fromEvents;
-  }
-  // Synthesize a clean 6-bucket recency/lifecycle signal strictly from created_at, updated_at, pushed_at, stars
-  const createdMs = new Date(repo.created_at).getTime();
-  const pushedMs = new Date(repo.pushed_at || repo.updated_at || repo.created_at).getTime();
-  const span = Math.max(DAY_MS * 30, nowMs - createdMs);
-  const recency = clamp(1 - (nowMs - pushedMs) / (DAY_MS * 365 * 3), 0.08, 1);
-  const weight = clamp(Math.log10(repo.stargazers_count + repo.forks_count + 2) * 20, 8, 90);
-  const vals: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const bucketTs = createdMs + span * t;
-    const active = bucketTs <= pushedMs + DAY_MS * 60 ? 1 : 0.15;
-    const curve = 0.35 + 0.65 * (0.3 + 0.7 * t) * recency;
-    vals.push(Math.round(weight * active * curve));
-  }
-  return vals;
+function percentOf(count: number, total: number): number | null {
+  return total > 0 ? Math.round((count / total) * 100) : null;
+}
+
+function hasRecognizedLicense(repo: GitHubRepo): boolean {
+  return Boolean(repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION');
 }
 
 export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics {
   const now = new Date();
   const nowMs = now.getTime();
   const { user, repos, events, orgs, searchTotals } = bundle;
+  const eventsAvailable = bundle.eventsAvailable !== false;
 
   const joinedDate = new Date(user.created_at);
   const joinedYear = Number.isNaN(joinedDate.getTime()) ? now.getFullYear() : joinedDate.getFullYear();
@@ -182,7 +161,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
   const totalForks = repos.reduce((s, r) => s + (r.forks_count || 0), 0);
 
   // Recent event counts
-  let recentCommitsCount = 0;
+  let recentPushes = 0;
   let recentPrEvents = 0;
   let recentReviewEvents = 0;
   let recentIssueEvents = 0;
@@ -190,7 +169,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
 
   const eventCountByRepo = new Map<string, number[]>();
   for (const ev of events) {
-    if (ev.type === 'PushEvent') recentCommitsCount += countCommitsInEvent(ev);
+    if (ev.type === 'PushEvent') recentPushes += 1;
     else if (ev.type === 'PullRequestEvent') recentPrEvents += 1;
     else if (ev.type === 'PullRequestReviewEvent' || ev.type === 'PullRequestReviewCommentEvent') recentReviewEvents += 1;
     else if (ev.type === 'IssuesEvent' || ev.type === 'IssueCommentEvent') recentIssueEvents += 1;
@@ -202,18 +181,15 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       const evAgeDays = (nowMs - new Date(ev.created_at).getTime()) / DAY_MS;
       const bucketIdx = clamp(5 - Math.floor(evAgeDays / 15), 0, 5);
       const arr = eventCountByRepo.get(rName) || [0, 0, 0, 0, 0, 0];
-      arr[bucketIdx] += ev.type === 'PushEvent' ? countCommitsInEvent(ev) : 1;
+      arr[bucketIdx] += 1;
       eventCountByRepo.set(rName, arr);
     }
   }
 
-  const prsTotal = searchTotals.prsTotal ?? recentPrEvents;
-  const prsMerged = searchTotals.prsMerged ?? Math.round(recentPrEvents * 0.72);
-  const issuesTotal =
-    searchTotals.issuesTotal ??
-    (recentIssueEvents > 0
-      ? recentIssueEvents
-      : repos.reduce((s, r) => s + (r.open_issues_count || 0), 0));
+  // Lifetime totals come only from the Search API. Recent events are a different measure, so they never stand in for them.
+  const { prsTotal, prsMerged, issuesTotal } = searchTotals;
+  const prMergeRate =
+    prsTotal !== null && prsMerged !== null && prsMerged <= prsTotal ? percentOf(prsMerged, prsTotal) : null;
 
   /* ---------- SPREAD 02: LANGUAGE AGGREGATION ---------- */
   const langMap = new Map<string, { repos: number; stars: number; forks: number; sizeSum: number }>();
@@ -369,8 +345,8 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     },
     {
       item: 'OSI license coverage',
-      earlier: pctOf(earlierRepos, (r) => Boolean(r.license && r.license.spdx_id !== 'NOASSERTION')),
-      recent: pctOf(recentRepos, (r) => Boolean(r.license && r.license.spdx_id !== 'NOASSERTION')),
+      earlier: pctOf(earlierRepos, hasRecognizedLicense),
+      recent: pctOf(recentRepos, hasRecognizedLicense),
       unit: '%',
       detail: 'Repositories shipping an explicit open-source license',
     },
@@ -566,7 +542,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       short: 'Latest ship',
       title: `Latest active commit push: ${mostRecentPushed.name}`,
       summary: mostRecentPushed.description || `Most recently updated project in ${mostRecentPushed.language || 'the portfolio'}.`,
-      why: `Last pushed ${formatMonthYear(mostRecentPushed.pushed_at)}; confirms active ongoing software maintenance.`,
+      why: `Last pushed ${formatMonthYear(mostRecentPushed.pushed_at)}, the most recent push among indexed repositories.`,
     });
   }
 
@@ -650,11 +626,11 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
   let usedPushFallback = false;
   const timestampsSource =
     events.length >= 8
-      ? events.map((e) => ({ ts: e.created_at, weight: e.type === 'PushEvent' ? Math.min(5, countCommitsInEvent(e)) : 1 }))
+      ? events.map((e) => ({ ts: e.created_at }))
       : ((usedPushFallback = true),
         repos
           .filter((r) => r.pushed_at || r.updated_at)
-          .map((r) => ({ ts: r.pushed_at || r.updated_at, weight: 1 })));
+          .map((r) => ({ ts: r.pushed_at || r.updated_at })));
 
   for (const item of timestampsSource) {
     const d = new Date(item.ts);
@@ -662,7 +638,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     const jsDay = d.getDay(); // 0=Sun..6=Sat
     const monIdx = jsDay === 0 ? 6 : jsDay - 1;
     const hourBlock = clamp(Math.floor(d.getHours() / 4), 0, 5);
-    dayHourGrid[monIdx][hourBlock] += item.weight;
+    dayHourGrid[monIdx][hourBlock] += 1;
   }
 
   let dhMaxCell = 1;
@@ -681,7 +657,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     title: 'Coding cadence by day of week and time of day (local hours)',
     caption: usedPushFallback
       ? `Repository push timestamp distribution across 7 weekdays and 6 four-hour blocks (${timestampsSource.length} repository updates).`
-      : `Weighted public GitHub activity across 7 weekdays and 6 four-hour blocks (${events.length} recent public events).`,
+      : `Public GitHub activity across 7 weekdays and 6 four-hour blocks (${events.length} recent public events).`,
     unit: usedPushFallback ? 'pushes' : 'actions',
     cols: timeCols,
     rows: dayHourRows,
@@ -708,7 +684,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       const d = new Date(ev.created_at);
       if (Number.isNaN(d.getTime())) continue;
       const monIdx = d.getDay() === 0 ? 6 : d.getDay() - 1;
-      perDay[monIdx] += ev.type === 'PushEvent' ? Math.min(5, countCommitsInEvent(ev)) : 1;
+      perDay[monIdx] += 1;
     }
     const sum = perDay.reduce((a, b) => a + b, 0);
     perDay.forEach((v) => {
@@ -720,7 +696,9 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
 
   const eventDayHeatmap: HeatmapMatrix = {
     title: 'Event category intensity across the week (recent public stream)',
-    caption: `Breakdown of ${events.length} recent public GitHub events by engineering activity category and weekday.`,
+    caption: eventsAvailable
+      ? `Breakdown of ${events.length} recent public GitHub events by engineering activity category and weekday.`
+      : 'Recent public GitHub events are unavailable.',
     unit: 'events',
     cols: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Total'],
     rows: eventDayRows,
@@ -754,113 +732,106 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     waffleScopes[name] = { n: list.length, full: pFull, partial: pPartial, minimal: pMinimal };
   }
 
-  // Diverging 5-point bars computed strictly from real GitHub proportions
+  // Diverging bars use only directly measured categories: gap, partial gap, neutral, partial, covered
   const makeDiverging = (
-    id: number,
-    text: string,
-    positiveLabel: string,
-    negativeLabel: string,
-    strongPosPct: number,
-    modPosPct: number,
-    neutralPct: number,
-    modNegPct: number,
-    detail: string
-  ): DivergingMetricRow => {
-    const sp = clamp(Math.round(strongPosPct), 0, 100);
-    const mp = clamp(Math.round(modPosPct), 0, 100 - sp);
-    const nt = clamp(Math.round(neutralPct), 0, 100 - sp - mp);
-    const mn = clamp(Math.round(modNegPct), 0, 100 - sp - mp - nt);
-    const sn = Math.max(0, 100 - sp - mp - nt - mn);
-    return {
-      id,
-      text,
-      positiveLabel,
-      negativeLabel,
-      vals: [sn, mn, nt, mp, sp],
-      netPositive: sp + mp,
-      detail,
-    };
-  };
+    row: Omit<DivergingMetricRow, 'vals' | 'netPositive'>,
+    vals: DivergingMetricRow['vals'] | null
+  ): DivergingMetricRow => ({
+    ...row,
+    vals: vals ?? [0, 0, 0, 0, 0],
+    netPositive: vals ? vals[3] + vals[4] : null,
+  });
+  const splitVals = (rate: number | null): DivergingMetricRow['vals'] | null =>
+    rate === null ? null : [100 - rate, 0, 0, 0, rate];
 
-  const repoCountSafe = Math.max(1, repos.length);
-  const prMergeRate = prsTotal > 0 ? Math.round((prsMerged / prsTotal) * 100) : 0;
-  const origRate = Math.round((originalReposList.length / repoCountSafe) * 100);
-  const licensedRate = Math.round(
-    (repos.filter((r) => Boolean(r.license && r.license.spdx_id !== 'NOASSERTION')).length / repoCountSafe) * 100
+  const repoDetail = (text: string): string => (repos.length > 0 ? text : 'No public repositories');
+  const origRate = percentOf(originalReposList.length, repos.length);
+  const describedRate = percentOf(repos.filter((r) => Boolean(r.description?.trim())).length, repos.length);
+
+  const licensedCount = repos.filter(hasRecognizedLicense).length;
+  const unrecognizedLicenseCount = repos.filter((r) => r.license && !hasRecognizedLicense(r)).length;
+  const [licensedPct, unrecognizedPct, unlicensedPct] = normalizePercentages3(
+    licensedCount,
+    unrecognizedLicenseCount,
+    repos.length - licensedCount - unrecognizedLicenseCount
   );
-  const documentedRate = Math.round(
-    (repos.filter((r) => Boolean(r.description && r.description.trim().length > 0)).length / repoCountSafe) * 100
-  );
-  const activeMaintenance = maintenanceScopes['All repos'];
-  const activeRate = activeMaintenance ? activeMaintenance.values[0] : 0;
-  const maintainedRate = activeMaintenance ? activeMaintenance.values[1] : 0;
+  const [activePct, maintainedPct, dormantPct] = maintenanceScopes['All repos'].values;
+
+  const prDetail =
+    prMergeRate !== null
+      ? `${prsMerged!.toLocaleString('en-GB')} merged of ${prsTotal!.toLocaleString('en-GB')} authored PRs`
+      : prsTotal === 0
+      ? 'No public PRs authored'
+      : 'GitHub search totals unavailable';
 
   const diverging: DivergingMetricRow[] = [
     makeDiverging(
-      1,
-      'Pull request merge rate across public repositories',
-      'Merged',
-      'Open / Unmerged',
-      prsTotal > 0 ? Math.round(prMergeRate * 0.72) : 0,
-      prsTotal > 0 ? prMergeRate - Math.round(prMergeRate * 0.72) : 0,
-      prsTotal > 0 ? Math.min(12, 100 - prMergeRate) : 100,
-      prsTotal > 0 ? Math.round((100 - prMergeRate - Math.min(12, 100 - prMergeRate)) * 0.6) : 0,
-      prsTotal > 0 ? `${prsMerged.toLocaleString('en-GB')} merged of ${prsTotal.toLocaleString('en-GB')} authored PRs` : 'No public PRs indexed yet'
+      {
+        id: 1,
+        text: 'Pull request merge rate across public repositories',
+        positiveLabel: 'Merged',
+        negativeLabel: 'Open / Unmerged',
+        detail: prDetail,
+      },
+      splitVals(prMergeRate)
     ),
     makeDiverging(
-      2,
-      'Original authored repositories vs. forked projects',
-      'Original',
-      'Forked',
-      Math.round(origRate * 0.75),
-      origRate - Math.round(origRate * 0.75),
-      Math.min(8, 100 - origRate),
-      Math.round((100 - origRate - Math.min(8, 100 - origRate)) * 0.5),
-      `${originalReposList.length} original vs ${forkedReposList.length} forked repositories`
+      {
+        id: 2,
+        text: 'Original authored repositories vs. forked projects',
+        positiveLabel: 'Original',
+        negativeLabel: 'Forked',
+        detail: repoDetail(`${originalReposList.length} original vs ${forkedReposList.length} forked repositories`),
+      },
+      splitVals(origRate)
     ),
     makeDiverging(
-      3,
-      'Open-source OSI license adoption across portfolio',
-      'Licensed',
-      'Unlicensed',
-      Math.round(licensedRate * 0.8),
-      licensedRate - Math.round(licensedRate * 0.8),
-      Math.min(6, 100 - licensedRate),
-      Math.round((100 - licensedRate - Math.min(6, 100 - licensedRate)) * 0.45),
-      `${licensedRate}% of fetched repos include a recognized license`
+      {
+        id: 3,
+        text: 'Recognized license adoption across portfolio',
+        positiveLabel: 'Licensed',
+        negativeLabel: 'Unlicensed',
+        detail: repoDetail(
+          `${licensedPct}% recognized license, ${unrecognizedPct}% unrecognized license file, ${unlicensedPct}% none`
+        ),
+      },
+      repos.length > 0 ? [unlicensedPct, 0, unrecognizedPct, 0, licensedPct] : null
     ),
     makeDiverging(
-      4,
-      'Repository descriptions & discoverability documentation',
-      'Documented',
-      'Undocumented',
-      Math.round(documentedRate * 0.7),
-      documentedRate - Math.round(documentedRate * 0.7),
-      Math.min(10, 100 - documentedRate),
-      Math.round((100 - documentedRate - Math.min(10, 100 - documentedRate)) * 0.5),
-      `${documentedRate}% of repositories provide a descriptive summary`
+      {
+        id: 4,
+        text: 'Repositories with a description',
+        positiveLabel: 'Described',
+        negativeLabel: 'No description',
+        detail: repoDetail(`${describedRate}% of repositories have a description`),
+      },
+      splitVals(describedRate)
     ),
     makeDiverging(
-      5,
-      'Active maintenance cadence (pushed within 24 months)',
-      'Active',
-      'Dormant / Archived',
-      activeRate,
-      Math.round(maintainedRate * 0.65),
-      maintainedRate - Math.round(maintainedRate * 0.65),
-      Math.round((100 - activeRate - maintainedRate) * 0.55),
-      `${activeRate}% pushed ≤6m ago, ${maintainedRate}% within 6–24m`
+      {
+        id: 5,
+        text: 'Active maintenance cadence (pushed within 24 months)',
+        positiveLabel: 'Active',
+        negativeLabel: 'Dormant / Archived',
+        detail: repoDetail(`${activePct}% pushed ≤6m ago, ${maintainedPct}% within 6–24m`),
+      },
+      repos.length > 0 ? [dormantPct, 0, 0, maintainedPct, activePct] : null
     ),
   ];
 
   const evidenceStrip = [
     {
-      value: prsTotal > 0 ? `${prMergeRate} %` : '—',
-      label: prsTotal > 0 ? `pull requests merged (${prsMerged.toLocaleString('en-GB')} of ${prsTotal.toLocaleString('en-GB')})` : 'no public PRs indexed in search window',
+      value: prMergeRate !== null ? `${prMergeRate} %` : '—',
+      label:
+        prMergeRate !== null
+          ? `pull requests merged (${prsMerged!.toLocaleString('en-GB')} of ${prsTotal!.toLocaleString('en-GB')})`
+          : prsTotal === 0
+          ? 'no public pull requests authored'
+          : 'merge rate unavailable from GitHub search',
     },
     {
-      value: issuesTotal.toLocaleString('en-GB'),
-      label: searchTotals.searchAvailable ? 'public issues authored across GitHub' : 'open issues & recent issue interactions',
+      value: issuesTotal !== null ? issuesTotal.toLocaleString('en-GB') : '—',
+      label: issuesTotal !== null ? 'public issues authored across GitHub' : 'issue total unavailable from GitHub search',
     },
     {
       value: `${user.public_gists} · ${orgs.length}`,
@@ -932,9 +903,9 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
   });
 
   /* ---------- SPREAD 10: VELOCITY MIX & SEARCHABLE REPOSITORY DIRECTORY ---------- */
-  const cPush = recentCommitsCount > 0 ? recentCommitsCount : originalReposList.length;
-  const cPrRev = recentPrEvents + recentReviewEvents > 0 ? recentPrEvents + recentReviewEvents : Math.min(prsTotal, 100);
-  const cIssRel = recentIssueEvents + recentReleaseEvents > 0 ? recentIssueEvents + recentReleaseEvents : Math.min(issuesTotal, 100);
+  const cPush = recentPushes;
+  const cPrRev = recentPrEvents + recentReviewEvents;
+  const cIssRel = recentIssueEvents + recentReleaseEvents;
   const velVals = normalizePercentages3(cPush, cPrRev, cIssRel);
   const velMax = Math.max(45, velVals[0], velVals[1], velVals[2]);
 
@@ -956,7 +927,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       pushedAt: formatMonthYear(pushedIso),
       pushedTs: new Date(pushedIso).getTime() || 0,
       topics: Array.isArray(r.topics) ? r.topics : [],
-      trend: buildSparklineVector(r, eventCountByRepo, nowMs),
+      trend: eventCountByRepo.get(r.full_name.toLowerCase()) ?? null,
     };
   });
 
@@ -1004,9 +975,9 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       following: user.following || 0,
       prsTotal,
       prsMerged,
+      prMergeRate,
       issuesTotal,
-      searchAvailable: searchTotals.searchAvailable,
-      recentCommitsCount,
+      recentPushes: eventsAvailable ? recentPushes : null,
     },
     heroMatrix: {
       total: units.length,
@@ -1020,7 +991,8 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     momentum: {
       earlierLabel,
       recentLabel,
-      items: dumbbellItems,
+      // A cohort with no repositories has no baseline, so there is nothing to compare
+      items: earlierRepos.length > 0 && recentRepos.length > 0 ? dumbbellItems : [],
     },
     maintenance: {
       maxAll: maintenanceMax,
@@ -1044,6 +1016,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       dayHour: dayHourHeatmap,
       eventDay: eventDayHeatmap,
       eventSampleSize: events.length,
+      eventsAvailable,
       usedPushFallback,
     },
     waffle: {
@@ -1062,7 +1035,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
       colors: ['var(--violet)', 'var(--vermilion)', 'var(--magenta)'],
       values: velVals,
       counts: [cPush, cPrRev, cIssRel],
-      totalEvents: events.length,
+      available: eventsAvailable,
     },
     directory: {
       repos: directoryRepos,

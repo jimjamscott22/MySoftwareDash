@@ -31,6 +31,8 @@ The production build and preview were verified using an isolated temporary copy 
 
 **Files** [analytics.ts](../src/analytics.ts#L210), [github.ts](../src/github.ts#L413), [main.ts](../src/main.ts#L291)
 
+> **Status: resolved December 29, 2026.** Unavailable metrics are now `null` and display as unavailable, and regression tests cover each case below. Line references describe the code as reviewed.
+
 This is the most important issue I found.
 
 When GitHub's Search API fails or returns incomplete results, the analytics engine estimates merged pull requests using a hardcoded 72% merge rate.

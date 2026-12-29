@@ -499,6 +499,12 @@ export function renderDumbbell(
   }
 
   function draw() {
+    if (items.length === 0) {
+      host!.replaceChildren(
+        el('div', { class: 'empty-state', text: 'Not enough repository history to compare two periods.' })
+      );
+      return;
+    }
     const sorted = getSorted();
     const chartSvg = svg('svg', {
       viewBox: `0 0 ${w} ${h}`,
@@ -602,7 +608,10 @@ export function renderDumbbell(
 
   const capApi = renderFigureCaption('cap03', {
     fig: 'Figure 03',
-    caption: `Shift in language share and repository practices between ${metrics.momentum.earlierLabel} and ${metrics.momentum.recentLabel}.`,
+    caption:
+      items.length === 0
+        ? 'Shift in language share and repository practices over time.'
+        : `Shift in language share and repository practices between ${metrics.momentum.earlierLabel} and ${metrics.momentum.recentLabel}.`,
     source: `Source: GitHub REST API · @${metrics.profile.login}`,
     cols: [
       { label: 'Dimension' },

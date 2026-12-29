@@ -449,7 +449,7 @@ export function renderHeatmap(
   const capApi = renderFigureCaption('cap07', {
     fig: 'Figure 07',
     caption: metrics.heatmaps.dayHour.caption,
-    source: `Source: GitHub REST API · @${metrics.profile.login} (${metrics.heatmaps.eventSampleSize} recent public events)`,
+    source: `Source: GitHub REST API · @${metrics.profile.login} (${metrics.heatmaps.usedPushFallback ? 'repository push timestamps' : `${metrics.heatmaps.eventSampleSize} recent public events`})`,
     cols: [
       { label: 'Row' },
       ...metrics.heatmaps.dayHour.cols.map((c) => ({ label: c, num: true })),
@@ -622,7 +622,7 @@ export function renderDiverging(
 
   function getRows() {
     const list = [...metrics.diverging];
-    if (sortMode === 'score') list.sort((a, b) => b.netPositive - a.netPositive);
+    if (sortMode === 'score') list.sort((a, b) => (b.netPositive ?? -1) - (a.netPositive ?? -1));
     return list;
   }
 
@@ -656,9 +656,13 @@ export function renderDiverging(
           y: yBase + 14,
           'text-anchor': 'end',
           style: 'font-size:12px;font-weight:600;fill:var(--violet-ink);',
-          text: `${row.netPositive}%`,
+          text: row.netPositive === null ? '—' : `${row.netPositive}%`,
         })
       );
+      if (row.netPositive === null) {
+        chartSvg.appendChild(svg('text', { x: midX + 10, y: yBase + 36, class: 'svg-micro', text: row.detail }));
+        return;
+      }
 
       const barY = yBase + 22;
       const barH = 18;
@@ -708,14 +712,14 @@ export function renderDiverging(
 
   const capApi = renderFigureCaption('cap08b', {
     fig: 'Figure 08B',
-    caption: 'Diverging breakdown of pull-request merge rate, originality, licensing, documentation, and active maintenance.',
+    caption: 'Diverging breakdown of pull-request merge rate, originality, licensing, descriptions, and active maintenance.',
     source: `Source: GitHub REST API · @${metrics.profile.login}`,
     cols: [
       { label: 'Signal' },
       { label: 'Positive (%)', num: true },
       { label: 'Detail' },
     ],
-    getRows: () => getRows().map((r) => [r.text, r.netPositive, r.detail]),
+    getRows: () => getRows().map((r) => [r.text, r.netPositive ?? '—', r.detail]),
   });
 
   draw();
@@ -1032,7 +1036,18 @@ export function initVelocityBars(metrics: DashboardMetrics, tt: TooltipControlle
   const host = document.getElementById('chart10a');
   if (!host) return { reveal: () => {} };
 
-  const { maxAll, labels, colors, values, counts } = metrics.velocityMix;
+  const { maxAll, labels, colors, values, counts, available } = metrics.velocityMix;
+  if (counts.every((c) => c === 0)) {
+    host.innerHTML = '';
+    host.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: available ? 'No recent public activity in these channels.' : 'Recent activity is unavailable from GitHub.',
+      })
+    );
+    document.getElementById('cap10a')?.replaceChildren();
+    return { reveal: () => {} };
+  }
   const stage = el('div', { class: 'rot-bars-stage rot-bars-stage--outlook', role: 'group', 'aria-label': 'Contribution velocity mix' });
   const labelRow = el('div', { class: 'rot-bars-labels' });
 
@@ -1294,7 +1309,7 @@ export function renderRepoDirectory(metrics: DashboardMetrics, signal: AbortSign
           ),
           el('td', { class: 'is-num', text: fmt(r.openIssues) }),
           el('td', { class: 'is-num', style: 'color:var(--ink-2);', text: r.pushedAt }),
-          el('td', {}, makeSparkline(r.trend)),
+          el('td', {}, r.trend ? makeSparkline(r.trend) : el('span', { 'aria-label': 'No recent public events', text: '—' })),
         ]);
       })
     );
