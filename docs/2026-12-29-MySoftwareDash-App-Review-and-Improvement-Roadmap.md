@@ -91,6 +91,8 @@ This would be my first priority.
 
 **File** [vite.config.ts:140–167](../vite.config.ts#L140-L167)
 
+> **Status: resolved December 29, 2026.** The recursive copy is gone, and only `index.html` and files in `public/` are published. Line references describe the code as reviewed.
+
 The custom Vite plugin recursively walks the project directory after building and copies most files into `dist`, excluding a specific list of filenames, directories, and extensions.
 
 This means files unrelated to the application can become publicly accessible when the production build is deployed.
@@ -119,6 +121,8 @@ The existing exclusions protect dotfiles such as `.env`, but other files could s
 - Retain the custom import-map handling only if it serves an existing requirement.
 
 I'd also review whether `@google/genai` is still needed in [package.json](../package.json). The dashboard's primary functionality appears to rely entirely on GitHub and local analytics.
+
+> **Status: resolved December 29, 2026.** `@google/genai` was unused and has been removed.
 
 This is a relatively small cleanup with a meaningful deployment safety benefit.
 
