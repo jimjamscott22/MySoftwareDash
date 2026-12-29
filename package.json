@@ -19,5 +19,8 @@
   "devDependencies": {
     "@types/node": "^22.14.0",
     "typescript": "^7.0.2"
+  },
+  "allowScripts": {
+    "@google/genai@2.32.0": true
   }
 }
