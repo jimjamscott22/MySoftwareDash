@@ -11,19 +11,30 @@ import type {
 const API_BASE = 'https://api.github.com';
 const CACHE_PREFIX = 'folio.gh.cache.v1.';
 const RECENT_KEY = 'folio.gh.recent.v1';
+const PAT_STORAGE_KEY = 'folio.gh.pat.v1';
 const CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
+const MAX_AUTH_REPO_PAGES = 5; // Up to 500 repositories when authenticated
 
 export const PRESET_USERNAMES = ['sindresorhus', 'torvalds', 'gaearon', 'yyx990803', 'tj'] as const;
 export const DEFAULT_USERNAME = 'sindresorhus';
 
+let memoryPat = '';
+
+export type GitHubApiErrorCode =
+  | 'INVALID_USERNAME'
+  | 'NOT_FOUND'
+  | 'RATE_LIMITED'
+  | 'UNAUTHORIZED'
+  | 'NETWORK';
+
 export class GitHubApiError extends Error {
   status: number;
-  code: 'INVALID_USERNAME' | 'NOT_FOUND' | 'RATE_LIMITED' | 'NETWORK';
+  code: GitHubApiErrorCode;
   resetAt: number | null;
 
   constructor(
     message: string,
-    code: 'INVALID_USERNAME' | 'NOT_FOUND' | 'RATE_LIMITED' | 'NETWORK',
+    code: GitHubApiErrorCode,
     status = 0,
     resetAt: number | null = null
   ) {
@@ -33,6 +44,48 @@ export class GitHubApiError extends Error {
     this.status = status;
     this.resetAt = resetAt;
   }
+}
+
+export function getGitHubToken(): string {
+  try {
+    const stored = sessionStorage.getItem(PAT_STORAGE_KEY);
+    if (typeof stored === 'string' && stored.trim().length > 0) {
+      memoryPat = stored.trim();
+      return memoryPat;
+    }
+  } catch {
+    // fallback to in-memory token if sessionStorage is restricted
+  }
+  return memoryPat;
+}
+
+export function hasGitHubToken(): boolean {
+  return getGitHubToken().length > 0;
+}
+
+export function setGitHubToken(rawToken: string): { persisted: boolean } {
+  const clean = rawToken.trim();
+  memoryPat = clean;
+  try {
+    if (clean) {
+      sessionStorage.setItem(PAT_STORAGE_KEY, clean);
+    } else {
+      sessionStorage.removeItem(PAT_STORAGE_KEY);
+    }
+    return { persisted: true };
+  } catch {
+    return { persisted: false };
+  }
+}
+
+function buildGitHubHeaders(token: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 export function normalizeUsername(raw: string): string {
@@ -157,13 +210,88 @@ function parseRateLimit(headers: Headers): GitHubRateLimit {
   };
 }
 
-async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<{ data: T; rateLimit: GitHubRateLimit }> {
+export interface TokenVerificationResult {
+  valid: boolean;
+  rateLimit: GitHubRateLimit;
+  error?: string;
+}
+
+export async function verifyGitHubToken(
+  rawToken: string,
+  signal?: AbortSignal
+): Promise<TokenVerificationResult> {
+  const token = rawToken.trim();
+  if (!token) {
+    return {
+      valid: false,
+      rateLimit: { limit: null, remaining: null, resetAt: null },
+      error: 'Enter a GitHub personal access token.',
+    };
+  }
+  if (/\s/.test(token)) {
+    return {
+      valid: false,
+      rateLimit: { limit: null, remaining: null, resetAt: null },
+      error: 'Tokens cannot contain spaces or line breaks.',
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/rate_limit`, {
+      headers: buildGitHubHeaders(token),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return {
+      valid: false,
+      rateLimit: { limit: null, remaining: null, resetAt: null },
+      error: 'Could not reach api.github.com to verify token.',
+    };
+  }
+
+  const headerRate = parseRateLimit(res.headers);
+  if (res.status === 401) {
+    return {
+      valid: false,
+      rateLimit: headerRate,
+      error: 'GitHub rejected this token (HTTP 401). Check that it is valid and not expired.',
+    };
+  }
+  if (!res.ok) {
+    return {
+      valid: false,
+      rateLimit: headerRate,
+      error: `GitHub returned HTTP ${res.status} while checking the token.`,
+    };
+  }
+
+  try {
+    const json = (await res.json()) as {
+      resources?: { core?: { limit?: number; remaining?: number; reset?: number } };
+    };
+    const core = json?.resources?.core;
+    const rateLimit: GitHubRateLimit = {
+      limit: typeof core?.limit === 'number' ? core.limit : headerRate.limit,
+      remaining: typeof core?.remaining === 'number' ? core.remaining : headerRate.remaining,
+      resetAt: typeof core?.reset === 'number' ? core.reset * 1000 : headerRate.resetAt,
+    };
+    return { valid: true, rateLimit };
+  } catch {
+    return { valid: true, rateLimit: headerRate };
+  }
+}
+
+async function fetchJson<T>(
+  url: string,
+  token: string,
+  signal?: AbortSignal
+): Promise<{ data: T; rateLimit: GitHubRateLimit }> {
   let res: Response;
   try {
     res = await fetch(url, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-      },
+      headers: buildGitHubHeaders(token),
       signal,
     });
   } catch (err) {
@@ -176,6 +304,14 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<{ data: 
 
   const rateLimit = parseRateLimit(res.headers);
 
+  if (res.status === 401) {
+    throw new GitHubApiError(
+      'GitHub rejected the personal access token (HTTP 401). Update or clear your token in the Control panel.',
+      'UNAUTHORIZED',
+      401,
+      rateLimit.resetAt
+    );
+  }
   if (res.status === 404) {
     throw new GitHubApiError('GitHub user not found.', 'NOT_FOUND', 404, rateLimit.resetAt);
   }
@@ -183,8 +319,16 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<{ data: 
     const resetStr = rateLimit.resetAt
       ? new Date(rateLimit.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       : 'shortly';
+    const limitLabel = rateLimit.limit
+      ? `${rateLimit.limit.toLocaleString('en-GB')} requests/hour`
+      : token
+      ? 'authenticated quota'
+      : '60 requests/hour';
+    const hint = token
+      ? ''
+      : ' Add an optional personal access token in the Control panel for 5,000 requests/hour.';
     throw new GitHubApiError(
-      `GitHub public API rate limit reached (60 requests/hour). Resets around ${resetStr}.`,
+      `GitHub API rate limit reached (${limitLabel}). Resets around ${resetStr}.${hint}`,
       'RATE_LIMITED',
       403,
       rateLimit.resetAt
@@ -198,10 +342,10 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<{ data: 
   return { data, rateLimit };
 }
 
-async function fetchSearchCount(query: string, signal?: AbortSignal): Promise<number | null> {
+async function fetchSearchCount(query: string, token: string, signal?: AbortSignal): Promise<number | null> {
   try {
     const res = await fetch(`${API_BASE}/search/issues?q=${encodeURIComponent(query)}&per_page=1`, {
-      headers: { Accept: 'application/vnd.github+json' },
+      headers: buildGitHubHeaders(token),
       signal,
     });
     if (!res.ok) return null;
@@ -224,11 +368,19 @@ export async function fetchGitHubProfileBundle(
     );
   }
 
+  const token = getGitHubToken();
+  const isAuthenticated = token.length > 0;
+
   if (!options.forceRefresh) {
     const cached = readCache(username, false);
     if (cached) {
-      recordRecentUsername(cached.user.login);
-      return cached;
+      // If user now has a PAT and the cached snapshot was truncated unauthenticated data, fetch deeper live
+      const canExpandWithToken =
+        isAuthenticated && !cached.authenticated && cached.user.public_repos > cached.repos.length;
+      if (!canExpandWithToken) {
+        recordRecentUsername(cached.user.login);
+        return cached;
+      }
     }
   }
 
@@ -236,31 +388,68 @@ export async function fetchGitHubProfileBundle(
     const encoded = encodeURIComponent(username);
 
     // Fetch user first to validate existence and avoid wasting rate budget on typos
-    const userRes = await fetchJson<GitHubUser>(`${API_BASE}/users/${encoded}`, options.signal);
+    const userRes = await fetchJson<GitHubUser>(`${API_BASE}/users/${encoded}`, token, options.signal);
     const user = userRes.data;
     let latestRate = userRes.rateLimit;
 
-    // Fetch core collections + graceful Search API aggregates in parallel
-    const [reposRes, eventsRes, orgsRes, prsTotal, prsMerged, issuesTotal] = await Promise.all([
-      fetchJson<GitHubRepo[]>(
-        `${API_BASE}/users/${encoded}/repos?per_page=100&sort=pushed&type=owner`,
+    // Fetch page 1 of repos (+ up to 4 additional pages when authenticated on larger profiles)
+    const repoPageCount = isAuthenticated
+      ? Math.max(1, Math.min(MAX_AUTH_REPO_PAGES, Math.ceil((user.public_repos || 100) / 100)))
+      : 1;
+
+    const repoPageRequests = Array.from({ length: repoPageCount }, (_, idx) => {
+      const page = idx + 1;
+      const req = fetchJson<GitHubRepo[]>(
+        `${API_BASE}/users/${encoded}/repos?per_page=100&page=${page}&sort=pushed&type=owner`,
+        token,
         options.signal
-      ),
+      );
+      return page === 1
+        ? req
+        : req.catch(() => ({ data: [] as GitHubRepo[], rateLimit: latestRate }));
+    });
+
+    // Fetch core collections + graceful Search API aggregates in parallel
+    const [repoPages, eventsRes, orgsRes, prsTotal, prsMerged, issuesTotal] = await Promise.all([
+      Promise.all(repoPageRequests),
       fetchJson<GitHubEvent[]>(
         `${API_BASE}/users/${encoded}/events/public?per_page=100`,
+        token,
         options.signal
       ).catch(() => ({ data: [] as GitHubEvent[], rateLimit: latestRate })),
       fetchJson<GitHubOrg[]>(
         `${API_BASE}/users/${encoded}/orgs?per_page=30`,
+        token,
         options.signal
       ).catch(() => ({ data: [] as GitHubOrg[], rateLimit: latestRate })),
-      fetchSearchCount(`author:${user.login} type:pr`, options.signal),
-      fetchSearchCount(`author:${user.login} type:pr is:merged`, options.signal),
-      fetchSearchCount(`author:${user.login} type:issue`, options.signal),
+      fetchSearchCount(`author:${user.login} type:pr`, token, options.signal),
+      fetchSearchCount(`author:${user.login} type:pr is:merged`, token, options.signal),
+      fetchSearchCount(`author:${user.login} type:issue`, token, options.signal),
     ]);
 
-    if (reposRes.rateLimit.remaining !== null) latestRate = reposRes.rateLimit;
-    if (eventsRes.rateLimit.remaining !== null && (latestRate.remaining === null || eventsRes.rateLimit.remaining < latestRate.remaining)) {
+    const mergedRepos: GitHubRepo[] = [];
+    const seenRepoIds = new Set<number>();
+    for (const pageRes of repoPages) {
+      if (
+        pageRes.rateLimit.remaining !== null &&
+        (latestRate.remaining === null || pageRes.rateLimit.remaining < latestRate.remaining)
+      ) {
+        latestRate = pageRes.rateLimit;
+      }
+      if (Array.isArray(pageRes.data)) {
+        for (const repo of pageRes.data) {
+          if (!seenRepoIds.has(repo.id)) {
+            seenRepoIds.add(repo.id);
+            mergedRepos.push(repo);
+          }
+        }
+      }
+    }
+
+    if (
+      eventsRes.rateLimit.remaining !== null &&
+      (latestRate.remaining === null || eventsRes.rateLimit.remaining < latestRate.remaining)
+    ) {
       latestRate = eventsRes.rateLimit;
     }
 
@@ -275,9 +464,10 @@ export async function fetchGitHubProfileBundle(
       username: user.login,
       fetchedAt: Date.now(),
       fromCache: false,
+      authenticated: isAuthenticated,
       rateLimit: latestRate,
       user,
-      repos: Array.isArray(reposRes.data) ? reposRes.data : [],
+      repos: mergedRepos,
       events: Array.isArray(eventsRes.data) ? eventsRes.data : [],
       orgs: Array.isArray(orgsRes.data) ? orgsRes.data : [],
       searchTotals,

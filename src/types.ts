@@ -91,6 +91,7 @@ export interface GitHubRawBundle {
   username: string;
   fetchedAt: number;
   fromCache?: boolean;
+  authenticated?: boolean;
   rateLimit: GitHubRateLimit;
   user: GitHubUser;
   repos: GitHubRepo[];
@@ -270,6 +271,7 @@ export interface DashboardMetrics {
   username: string;
   fetchedAt: number;
   fromCache: boolean;
+  authenticated: boolean;
   rateLimit: GitHubRateLimit;
   profile: {
     login: string;

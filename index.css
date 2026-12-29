@@ -1041,6 +1041,26 @@ dialog.theme-panel.is-open::backdrop { opacity: 1; }
 .theme-panel-footer { flex-shrink: 0; border-top: 1px solid var(--ink); padding: var(--s-3) var(--s-4); background: var(--paper-raised); display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .seg-btn[disabled] { opacity: 0.45; cursor: not-allowed; border-color: var(--ink-3); color: var(--ink-3); }
 
+/* Control Panel: Optional GitHub PAT Section */
+.pat-section { padding-bottom: var(--s-4); margin-bottom: var(--s-4); border-bottom: 1px solid var(--ink); }
+.pat-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; }
+.pat-form { display: flex; flex-direction: column; gap: var(--s-2); }
+.pat-input-wrap { display: flex; align-items: stretch; border: 1px solid var(--ink); background: var(--paper); height: 36px; }
+.pat-input-wrap:focus-within { outline: 2px solid var(--violet-ink); outline-offset: 1px; }
+.pat-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font-family: var(--font-mono); font-size: var(--t-label); padding: 0 var(--s-2); }
+.pat-input:focus { outline: none; }
+.pat-input::placeholder { color: var(--ink-3); opacity: 0.85; }
+.pat-vis-btn { appearance: none; border: 0; border-left: 1px solid var(--rule); background: transparent; color: var(--ink-2); font-family: var(--font-mono); font-size: var(--t-micro); font-weight: 500; padding: 0 var(--s-2); cursor: pointer; white-space: nowrap; transition: background-color var(--d-1) var(--ease-std), color var(--d-1) var(--ease-std); }
+.pat-vis-btn:hover { background: var(--paper-raised); color: var(--ink); }
+.pat-actions { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.pat-btn { height: 32px; padding: 0 var(--s-3); font-size: var(--t-label); }
+.pat-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pat-create-link { margin-left: auto; font-family: var(--font-mono); font-size: var(--t-micro); color: var(--violet-ink); text-decoration: none; white-space: nowrap; }
+.pat-create-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pat-feedback { margin-top: var(--s-2); color: var(--ink-3); }
+.pat-feedback.is-active { color: var(--violet-ink); }
+.pat-feedback.is-error { color: var(--vermilion-ink); }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .line-inner { transform: translateY(0) !important; transition: none !important; }

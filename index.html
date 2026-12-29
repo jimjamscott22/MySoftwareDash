@@ -578,7 +578,7 @@
         </div>
         <div class="colophon-col">
           <span class="micro-upper">Data &amp; Caching</span>
-          <p>Powered directly by the public GitHub REST API (profile, repositories, public events, organizations, and PR/issue search). Responses are cached locally for 20 minutes per username to preserve rate limits.</p>
+          <p>Powered directly by the GitHub REST API (profile, repositories, public events, organizations, and PR/issue search). Responses are cached locally for 20 minutes; add an optional PAT in the Control panel for 5,000 req/hr and up to 500 repos.</p>
         </div>
         <div class="colophon-col">
           <span class="micro-upper">Accessibility &amp; Themes</span>
@@ -611,11 +611,55 @@
       </div>
 
       <div class="theme-panel-body">
-        <p class="mono-meta">Colour theme</p>
-        <p class="theme-panel-lede">Recolours every spread, SVG chart, heatmap scale, and control. Layout stays constant.</p>
-        <fieldset class="theme-list" id="themeList">
-          <legend class="sr-only">Colour theme</legend>
-        </fieldset>
+        <section class="panel-section pat-section" aria-labelledby="patSectionHeading">
+          <div class="pat-section-head">
+            <p class="mono-meta" id="patSectionHeading">GitHub access token · Optional</p>
+            <span class="mono-meta num" id="githubPatQuota">60 req/hr · Public</span>
+          </div>
+          <p class="theme-panel-lede">Raise GitHub&rsquo;s rate limit from 60 to 5,000 requests/hour and index up to 500 repositories on larger profiles. Public read-only access needs no scopes.</p>
+          <form class="pat-form" id="githubPatForm" novalidate>
+            <label class="sr-only" for="githubPatInput">GitHub personal access token</label>
+            <div class="pat-input-wrap">
+              <input
+                type="password"
+                id="githubPatInput"
+                class="pat-input"
+                placeholder="ghp_… or github_pat_…"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+              >
+              <button
+                type="button"
+                class="pat-vis-btn"
+                id="githubPatToggle"
+                aria-pressed="false"
+                aria-label="Show personal access token"
+              >Show</button>
+            </div>
+            <div class="pat-actions">
+              <button type="submit" class="primary-action-btn pat-btn" id="githubPatSave">Apply &amp; reload</button>
+              <button type="button" class="secondary-action-btn pat-btn" id="githubPatClear" disabled>Clear</button>
+              <a
+                href="https://github.com/settings/tokens?type=beta"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="pat-create-link"
+              >Create token ↗</a>
+            </div>
+          </form>
+          <p class="pat-feedback mono-meta" id="githubPatFeedback" role="status" aria-live="polite">
+            Session-only storage · Sent directly to api.github.com
+          </p>
+        </section>
+
+        <section class="panel-section" aria-labelledby="themeSectionHeading">
+          <p class="mono-meta" id="themeSectionHeading">Colour theme</p>
+          <p class="theme-panel-lede">Recolours every spread, SVG chart, heatmap scale, and control. Layout stays constant.</p>
+          <fieldset class="theme-list" id="themeList">
+            <legend class="sr-only">Colour theme</legend>
+          </fieldset>
+        </section>
       </div>
 
       <div class="theme-panel-footer">

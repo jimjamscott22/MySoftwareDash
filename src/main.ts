@@ -18,7 +18,11 @@ import type { DashboardMetrics } from './types';
 function boot() {
   const tt = initTooltip();
   const pager = initPager();
-  const themePanel = initThemePanel(pager, tt);
+  const themePanel = initThemePanel(pager, tt, {
+    onTokenChange: () => {
+      void loadProfile(activeUsername, true);
+    },
+  });
   initShortcuts(pager, themePanel, tt);
 
   const form = document.getElementById('profileForm') as HTMLFormElement;
@@ -98,7 +102,12 @@ function boot() {
     });
   }
 
-  function setStatus(kind: 'hidden' | 'loading' | 'error' | 'info', message: string, recoveryLogins: string[] = []) {
+  function setStatus(
+    kind: 'hidden' | 'loading' | 'error' | 'info',
+    message: string,
+    recoveryLogins: string[] = [],
+    action?: { label: string; onClick: () => void }
+  ) {
     if (kind === 'hidden') {
       statusBanner.hidden = true;
       statusBanner.innerHTML = '';
@@ -109,19 +118,29 @@ function boot() {
     statusBanner.innerHTML = '';
     statusBanner.appendChild(el('span', { class: 'profile-banner-msg', text: message }));
 
-    if (recoveryLogins.length > 0) {
-      const actions = el('div', { class: 'profile-banner-actions' }, [
-        el('span', { class: 'mono-meta', text: 'Try:' }),
-        ...recoveryLogins.slice(0, 4).map((login) => {
+    if (recoveryLogins.length > 0 || action) {
+      const actionChildren: Node[] = [];
+      if (action) {
+        const actionBtn = el('button', {
+          type: 'button',
+          class: 'secondary-action-btn pat-btn',
+          text: action.label,
+        });
+        actionBtn.addEventListener('click', action.onClick);
+        actionChildren.push(actionBtn);
+      }
+      if (recoveryLogins.length > 0) {
+        actionChildren.push(el('span', { class: 'mono-meta', text: 'Try:' }));
+        recoveryLogins.slice(0, 4).forEach((login) => {
           const b = el('button', { type: 'button', class: 'switcher-preset-btn', text: `@${login}` });
           b.addEventListener('click', () => {
             input.value = login;
             void loadProfile(login, false);
           });
-          return b;
-        }),
-      ]);
-      statusBanner.appendChild(actions);
+          actionChildren.push(b);
+        });
+      }
+      statusBanner.appendChild(el('div', { class: 'profile-banner-actions' }, actionChildren));
     }
   }
 
@@ -185,7 +204,8 @@ function boot() {
     }
 
     const fetchedTime = new Date(metrics.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const cacheNote = metrics.fromCache ? `Cached snapshot (${fetchedTime})` : `Live GitHub API (${fetchedTime})`;
+    const apiMode = metrics.authenticated ? 'Authenticated GitHub API' : 'Public GitHub API';
+    const cacheNote = metrics.fromCache ? `Cached snapshot (${fetchedTime})` : `${apiMode} (${fetchedTime})`;
 
     identityHost.innerHTML = '';
     identityHost.appendChild(
@@ -420,13 +440,21 @@ function boot() {
       }
 
       const metrics = transformGitHubBundle(bundle);
+      themePanel.syncRateLimit(metrics.rateLimit, metrics.authenticated);
       renderPresetStrip(activeUsername);
       mountAllCharts(metrics);
 
-      if (metrics.rateLimit.remaining !== null && metrics.rateLimit.remaining <= 8) {
+      if (!metrics.authenticated && metrics.rateLimit.remaining !== null && metrics.rateLimit.remaining <= 8) {
         setStatus(
           'info',
-          `Loaded @${activeUsername}. Public GitHub API has ${metrics.rateLimit.remaining} requests remaining this hour; profiles are cached locally for 20 minutes.`
+          `Loaded @${activeUsername}. Public GitHub API has ${metrics.rateLimit.remaining} requests remaining this hour; add an optional PAT in the Control panel for 5,000 req/hr.`,
+          [],
+          { label: 'Add token', onClick: () => themePanel.open({ focusPat: true }) }
+        );
+      } else if (metrics.authenticated && metrics.rateLimit.remaining !== null && metrics.rateLimit.remaining <= 25) {
+        setStatus(
+          'info',
+          `Loaded @${activeUsername}. Authenticated GitHub API has ${metrics.rateLimit.remaining} requests remaining this hour.`
         );
       } else {
         setStatus('hidden', '');
@@ -439,7 +467,14 @@ function boot() {
       const cached = getCachedUsernames();
       if (err instanceof GitHubApiError) {
         const suggestions = err.code === 'RATE_LIMITED' && cached.length > 0 ? cached : [...PRESET_USERNAMES];
-        setStatus('error', err.message, suggestions);
+        const patAction =
+          err.code === 'RATE_LIMITED' || err.code === 'UNAUTHORIZED'
+            ? {
+                label: err.code === 'UNAUTHORIZED' ? 'Update token' : 'Add PAT',
+                onClick: () => themePanel.open({ focusPat: true }),
+              }
+            : undefined;
+        setStatus('error', err.message, suggestions, patAction);
       } else {
         setStatus('error', 'Something went wrong while loading GitHub data. Please try again.', [...PRESET_USERNAMES]);
       }

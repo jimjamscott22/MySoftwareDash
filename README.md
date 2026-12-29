@@ -41,17 +41,22 @@ Open the **Control panel** in the fixed editorial top band to switch live betwee
 
 ## GitHub REST API & Rate-Limit Strategy
 
-This application calls GitHub's CORS-enabled public REST API directly from the browser with zero backend or token setup:
+This application calls GitHub's CORS-enabled REST API directly from the browser with zero backend required:
 
 - `GET /users/{username}` — Profile metadata, bio, followers, following, public repos, gists, and account tenure
-- `GET /users/{username}/repos?per_page=100&sort=pushed&type=owner` — Up to 100 most recently updated public repositories
+- `GET /users/{username}/repos?per_page=100&sort=pushed&type=owner` — Up to 100 public repositories unauthenticated, or up to **500 repositories** (5 pages) when an optional Personal Access Token (PAT) is configured
 - `GET /users/{username}/events/public?per_page=100` — Recent public activity stream (pushes, pull requests, code reviews, issues, releases)
 - `GET /users/{username}/orgs?per_page=30` — Public organization memberships
-- `GET /search/issues` *(graceful enhancement)* — Lifetime authored PRs, merged PRs, and opened issues across GitHub (automatically degrades to event/repo counts if GitHub's stricter unauthenticated Search API rate limit throttles)
+- `GET /search/issues` *(graceful enhancement)* — Lifetime authored PRs, merged PRs, and opened issues across GitHub (automatically degrades to event/repo counts if GitHub's Search API rate limit throttles)
+
+### Optional Personal Access Token (PAT)
+- Open the **Control panel** in the top navigation band to paste an optional GitHub Personal Access Token (fine-grained or classic; no special scopes are required for public profiles).
+- Tokens are verified live against `GET /rate_limit`, sent exclusively as a `Bearer` header directly to `api.github.com`, and stored in **session-only `sessionStorage`** (cleared automatically when the browser tab closes, or anytime via the **Clear** button).
+- Raises the GitHub REST API rate limit from **60 requests/hour** to **5,000 requests/hour** and expands repository indexing up to **500 repositories** for larger profiles.
 
 ### Client-Side Caching & Security
-- **20-Minute Local Cache**: Profile bundles are cached in `localStorage` (`folio.gh.cache.v1.<username>`) for 20 minutes so repeated views and profile switches are instantaneous and conserve GitHub's 60 requests/hour unauthenticated limit. Click **Refresh live** anytime to bypass the cache.
-- **Graceful Rate-Limit Fallback**: If GitHub returns HTTP `403` rate-limit exhaustion, the app displays the exact reset timestamp and seamlessly serves any previously cached profiles.
+- **20-Minute Local Cache**: Profile bundles are cached in `localStorage` (`folio.gh.cache.v1.<username>`) for 20 minutes so repeated views and profile switches are instantaneous and conserve API quota. Click **Refresh live** anytime to bypass the cache.
+- **Graceful Rate-Limit Fallback**: If GitHub returns HTTP `403` rate-limit exhaustion, the app displays the exact reset timestamp, offers a direct **Add PAT** shortcut to the Control panel, and seamlessly serves any previously cached profiles.
 - **XSS-Safe Rendering**: All external GitHub strings (`bio`, `description`, `name`, topics) are rendered exclusively via `textContent`, and all external URLs (`blog`, `html_url`, `avatar_url`) are validated to allow strictly `http:`/`https:` schemes.
 
 ---

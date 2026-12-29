@@ -39,9 +39,9 @@ export function renderMatrix(
   let mode: 'all' | 'language' | 'origin' | 'traction' = 'all';
   let revealed = false;
 
-  const colsPerRow = n <= 24 ? 8 : n <= 48 ? 12 : n <= 72 ? 14 : 16;
-  const cell = n <= 24 ? 28 : n <= 48 ? 22 : 19;
-  const step = cell + 4;
+  const colsPerRow = n <= 24 ? 8 : n <= 48 ? 12 : n <= 72 ? 14 : n <= 120 ? 16 : n <= 250 ? 22 : 28;
+  const cell = n <= 24 ? 28 : n <= 48 ? 22 : n <= 120 ? 19 : n <= 250 ? 13 : 10;
+  const step = cell + (n > 120 ? 3 : 4);
   const padTop = 8;
   const padLeft = 4;
 

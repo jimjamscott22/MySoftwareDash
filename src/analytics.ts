@@ -967,6 +967,7 @@ export function transformGitHubBundle(bundle: GitHubRawBundle): DashboardMetrics
     username: user.login,
     fetchedAt: bundle.fetchedAt,
     fromCache: Boolean(bundle.fromCache),
+    authenticated: Boolean(bundle.authenticated),
     rateLimit: bundle.rateLimit,
     profile: {
       login: user.login,

@@ -1,5 +1,7 @@
 import { SECTIONS } from './analytics';
-import { el, REDUCED_MOTION, type TooltipController } from './dom';
+import { el, fmt, REDUCED_MOTION, type TooltipController } from './dom';
+import { getGitHubToken, hasGitHubToken, setGitHubToken, verifyGitHubToken } from './github';
+import type { GitHubRateLimit } from './types';
 
 export interface PagerController {
   getActive: () => number;
@@ -164,15 +166,21 @@ export const THEMES = [
 
 export interface ThemePanelController {
   isOpen: () => boolean;
-  open: () => void;
+  open: (opts?: { focusPat?: boolean }) => void;
   close: () => void;
+  syncRateLimit: (rateLimit: GitHubRateLimit | null, authenticated: boolean) => void;
 }
 
-export function initThemePanel(pager: PagerController, tt: TooltipController): ThemePanelController {
+export function initThemePanel(
+  pager: PagerController,
+  tt: TooltipController,
+  options: { onTokenChange?: (authenticated: boolean) => void } = {}
+): ThemePanelController {
   const STORAGE_KEY = 'folio.theme.v1';
   const DEFAULT_THEME = 'lavender-press';
   const panel = document.getElementById('themePanel') as HTMLDialogElement;
   const inner = document.getElementById('themePanelInner') as HTMLElement;
+  const panelBody = panel.querySelector<HTMLElement>('.theme-panel-body');
   const btn = document.getElementById('themePanelBtn') as HTMLButtonElement;
   const closeBtn = document.getElementById('themePanelClose') as HTMLButtonElement;
   const list = document.getElementById('themeList') as HTMLElement;
@@ -180,6 +188,142 @@ export function initThemePanel(pager: PagerController, tt: TooltipController): T
   const storageNote = document.getElementById('themeStorageNote');
   const statusEl = document.getElementById('themeStatus');
   const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+  // Optional GitHub PAT controls
+  const patForm = document.getElementById('githubPatForm') as HTMLFormElement | null;
+  const patInput = document.getElementById('githubPatInput') as HTMLInputElement | null;
+  const patToggle = document.getElementById('githubPatToggle') as HTMLButtonElement | null;
+  const patSave = document.getElementById('githubPatSave') as HTMLButtonElement | null;
+  const patClear = document.getElementById('githubPatClear') as HTMLButtonElement | null;
+  const patQuota = document.getElementById('githubPatQuota');
+  const patFeedback = document.getElementById('githubPatFeedback');
+
+  let verifyCtrl: AbortController | null = null;
+
+  function setPatFeedback(text: string, tone: 'neutral' | 'active' | 'error' = 'neutral') {
+    if (!patFeedback) return;
+    patFeedback.textContent = text;
+    patFeedback.classList.remove('is-active', 'is-error');
+    if (tone === 'active') patFeedback.classList.add('is-active');
+    else if (tone === 'error') patFeedback.classList.add('is-error');
+  }
+
+  function setPatVisibility(visible: boolean) {
+    if (!patInput || !patToggle) return;
+    patInput.type = visible ? 'text' : 'password';
+    patToggle.textContent = visible ? 'Hide' : 'Show';
+    patToggle.setAttribute('aria-pressed', String(visible));
+    patToggle.setAttribute(
+      'aria-label',
+      visible ? 'Hide personal access token' : 'Show personal access token'
+    );
+  }
+
+  function syncRateLimit(rateLimit: GitHubRateLimit | null, authenticated: boolean) {
+    if (!patQuota) return;
+    const tokenPresent = authenticated || hasGitHubToken();
+    if (rateLimit && rateLimit.remaining !== null && rateLimit.limit !== null) {
+      patQuota.textContent = `${fmt(rateLimit.remaining)} / ${fmt(rateLimit.limit)} req/hr`;
+    } else if (tokenPresent) {
+      patQuota.textContent = '5,000 req/hr · PAT';
+    } else {
+      patQuota.textContent = '60 req/hr · Public';
+    }
+  }
+
+  // Hydrate initial PAT state if present in sessionStorage
+  const initialToken = getGitHubToken();
+  if (patInput) {
+    patInput.value = initialToken;
+  }
+  if (patClear) {
+    patClear.disabled = !initialToken;
+  }
+  if (initialToken) {
+    syncRateLimit(null, true);
+    setPatFeedback('Token active for this session · Sent directly to api.github.com', 'active');
+  } else {
+    syncRateLimit(null, false);
+  }
+
+  patToggle?.addEventListener('click', () => {
+    if (!patInput) return;
+    setPatVisibility(patInput.type === 'password');
+  });
+
+  patForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!patInput || !patSave || !patClear) return;
+
+    const candidate = patInput.value.trim();
+    if (!candidate) {
+      if (hasGitHubToken()) {
+        patClear.click();
+      } else {
+        setPatFeedback('Paste a GitHub personal access token before applying.', 'error');
+        patInput.focus();
+      }
+      return;
+    }
+
+    if (verifyCtrl) verifyCtrl.abort();
+    verifyCtrl = new AbortController();
+
+    patSave.disabled = true;
+    patClear.disabled = true;
+    patSave.textContent = 'Verifying…';
+    setPatFeedback('Checking token with api.github.com…', 'neutral');
+
+    try {
+      const result = await verifyGitHubToken(candidate, verifyCtrl.signal);
+      if (!result.valid) {
+        setPatFeedback(result.error || 'GitHub rejected this token.', 'error');
+        patClear.disabled = !hasGitHubToken();
+        patInput.focus();
+        return;
+      }
+
+      const { persisted } = setGitHubToken(candidate);
+      patInput.value = candidate;
+      patClear.disabled = false;
+      setPatVisibility(false);
+      syncRateLimit(result.rateLimit, true);
+
+      const quotaText =
+        result.rateLimit.remaining !== null && result.rateLimit.limit !== null
+          ? `${fmt(result.rateLimit.remaining)} / ${fmt(result.rateLimit.limit)} req/hr · `
+          : '';
+      setPatFeedback(
+        `Token verified · ${quotaText}${persisted ? 'Session-only storage' : 'In-memory for this tab'}`,
+        'active'
+      );
+      if (statusEl) statusEl.textContent = 'GitHub personal access token applied';
+      options.onTokenChange?.(true);
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setPatFeedback('Could not verify token with api.github.com.', 'error');
+        patClear.disabled = !hasGitHubToken();
+      }
+    } finally {
+      patSave.disabled = false;
+      patSave.textContent = 'Apply & reload';
+    }
+  });
+
+  patClear?.addEventListener('click', () => {
+    if (verifyCtrl) verifyCtrl.abort();
+    const hadToken = hasGitHubToken();
+    setGitHubToken('');
+    if (patInput) patInput.value = '';
+    setPatVisibility(false);
+    patClear.disabled = true;
+    syncRateLimit(null, false);
+    setPatFeedback('Token cleared · Using public GitHub API (60 req/hr)', 'neutral');
+    if (statusEl) statusEl.textContent = 'GitHub personal access token cleared';
+    if (hadToken) {
+      options.onTokenChange?.(false);
+    }
+  });
 
   let storageOk = true;
   try {
@@ -289,8 +433,15 @@ export function initThemePanel(pager: PagerController, tt: TooltipController): T
     switchTheme(DEFAULT_THEME, { persist: true, remove: true, immediate: true, announce: true });
   });
 
-  function openPanel() {
-    if (panel.open) return;
+  function openPanel(opts: { focusPat?: boolean } = {}) {
+    if (panel.open) {
+      if (opts.focusPat && patInput) {
+        if (panelBody) panelBody.scrollTop = 0;
+        patInput.focus({ preventScroll: true });
+        patInput.select();
+      }
+      return;
+    }
     closing = false;
     if (pager.isDropdownOpen()) pager.closeDropdown(false);
     tt.hide();
@@ -299,15 +450,22 @@ export function initThemePanel(pager: PagerController, tt: TooltipController): T
     document.documentElement.classList.add('panel-open');
     panel.showModal();
     btn.setAttribute('aria-expanded', 'true');
+    if (panelBody) panelBody.scrollTop = 0;
     requestAnimationFrame(() => {
       panel.classList.add('is-open');
-      const checked = panel.querySelector<HTMLInputElement>('.theme-radio:checked') || radios[0];
-      checked?.focus({ preventScroll: true });
+      if (opts.focusPat && patInput) {
+        patInput.focus({ preventScroll: true });
+        patInput.select();
+      } else {
+        const checked = panel.querySelector<HTMLInputElement>('.theme-radio:checked') || radios[0];
+        checked?.focus({ preventScroll: true });
+      }
     });
   }
 
   function finishClose() {
     if (!panel.open) return;
+    setPatVisibility(false);
     panel.close();
     btn.setAttribute('aria-expanded', 'false');
     document.documentElement.classList.remove('panel-open');
@@ -375,6 +533,7 @@ export function initThemePanel(pager: PagerController, tt: TooltipController): T
     isOpen: () => panel.open,
     open: openPanel,
     close: closePanel,
+    syncRateLimit,
   };
 }
 
